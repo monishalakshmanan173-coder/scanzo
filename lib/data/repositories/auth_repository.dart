@@ -336,6 +336,116 @@ class AuthRepository {
       case 'session-expired':
         return 'OTP expired. Please request a new OTP.';
       case 'network-request-failed':
+        return 'Network error. Please check your internet connection and try again.';
+      case 'quota-exceeded':
+      case 'billing-not-enabled':
+        return 'SMS quota reached for today. Please try again later or contact support.';
+      case 'captcha-check-failed':
+        return 'reCAPTCHA verification failed. Please refresh and try again.';
+      case 'unauthorized-domain':
+        return 'Deployment domain is not authorized for Firebase Authentication. Please add the domain in Firebase Console.';
+      case 'operation-not-allowed':
+        return 'Phone sign-in is disabled in Firebase Console. Please enable it.';
+      case 'invalid-app-credential':
+      case 'missing-app-credential':
+        return 'Verification check failed. Please refresh and try again.';
+      case 'invalid-api-key':
+      case 'api-key-not-valid':
+        return 'Authentication configuration error. Please contact support.';
+      default:
+        return 'Unable to send OTP. Please try again.';
+    }
+  }
+    String code = '';
+    if (error is FirebaseAuthException) {
+      code = error.code.toLowerCase().trim();
+    } else {
+      final str = error.toString().toLowerCase();
+      final match = RegExp(r'(?:firebase_auth\/|auth\/)([a-z0-9\-]+)').firstMatch(str);
+      if (match != null) {
+        code = match.group(1)!;
+      }
+    }
+
+    switch (code) {
+      case 'invalid-phone-number':
+        return 'Please enter a valid 10-digit mobile number.';
+      case 'too-many-requests':
+        return 'Too many attempts. Please wait and try again.';
+      case 'invalid-verification-code':
+        return 'Invalid OTP. Please check the code and try again.';
+      case 'session-expired':
+        return 'OTP expired. Please request a new OTP.';
+      case 'network-request-failed':
+        return 'Network error. Please check your internet connection and try again.';
+      case 'quota-exceeded':
+      case 'billing-not-enabled':
+        return 'SMS quota reached for today. Please try again later or contact support.';
+      case 'captcha-check-failed':
+        return 'reCAPTCHA verification failed. Please refresh and try again.';
+      case 'unauthorized-domain':
+        return 'Deployment domain is not authorized for Firebase Authentication. Please add the domain in Firebase Console.';
+      case 'operation-not-allowed':
+        return 'Phone sign-in is disabled in Firebase Console. Please enable it.';
+      case 'invalid-app-credential':
+      case 'missing-app-credential':
+        return 'Verification check failed. Please refresh and try again.';
+      case 'invalid-api-key':
+      case 'api-key-not-valid':
+        return 'Authentication configuration error. Please contact support.';
+      default:
+        return 'Unable to send OTP. Please try again.';
+    }
+  }
+    String code = '';
+    if (error is FirebaseAuthException) {
+      code = error.code.toLowerCase().trim();
+    } else {
+      final str = error.toString().toLowerCase();
+      final match = RegExp(r'(?:firebase_auth\/|auth\/)([a-z0-9\-]+)').firstMatch(str);
+      if (match != null) {
+        code = match.group(1)!;
+      }
+    }
+
+    switch (code) {
+
+        return 'Please enter a valid 10-digit mobile number.';
+      case 'too-many-requests':
+        return 'Too many attempts. Please wait and try again.';
+      case 'invalid-verification-code':
+        return 'Invalid OTP. Please check the code and try again.';
+      case 'session-expired':
+        return 'OTP expired. Please request a new OTP.';
+      case 'network-request-failed':
+        return 'Network error. Please check your internet connection and try again.';
+      case 'quota-exceeded':
+      case 'billing-not-enabled':
+        return 'SMS quota reached for today. Please try again later or contact support.';
+      case 'captcha-check-failed':
+        return 'reCAPTCHA verification failed. Please refresh and try again.';
+      case 'unauthorized-domain':
+        return 'Deployment domain is not authorized for Firebase Authentication. Please add the domain in Firebase Console.';
+      case 'operation-not-allowed':
+        return 'Phone sign-in is disabled in Firebase Console. Please enable it.';
+      case 'invalid-app-credential':
+      case 'missing-app-credential':
+        return 'Verification check failed. Please refresh and try again.';
+      case 'invalid-api-key':
+      case 'api-key-not-valid':
+        return 'Authentication configuration error. Please contact support.';
+      default:
+        return 'Unable to send OTP. Please try again.';
+    }
+
+        return 'Please enter a valid 10-digit mobile number.';
+      case 'too-many-requests':
+        return 'Too many attempts. Please wait and try again.';
+      case 'invalid-verification-code':
+        return 'Invalid OTP. Please check the code and try again.';
+      case 'session-expired':
+        return 'OTP expired. Please request a new OTP.';
+      case 'network-request-failed':
         return 'Unable to send OTP. Please try again.';
       case 'quota-exceeded':
       case 'billing-not-enabled':
