@@ -1,9 +1,14 @@
+import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:scanzo/core/errors/app_exceptions.dart';
 import 'package:scanzo/data/services/session_service.dart';
 import 'package:scanzo/data/services/cloud_sync_service.dart';
 import 'package:scanzo/data/services/otp_service.dart';
+import 'package:scanzo/data/services/email_otp_service.dart';
+import 'package:scanzo/data/models/user_session.dart';
 import 'package:scanzo/data/repositories/auth_repository.dart';
 import 'package:scanzo/data/database/database_helper.dart';
 import 'package:scanzo/data/models/product.dart';
@@ -12,10 +17,12 @@ import 'package:scanzo/data/models/sale_item.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('Scanzo Authentication Flow Tests - All Cases & Security Requirements', () {
+  group('Scanzo Authentication Flow Tests - All Cases & Security Requirements',
+      () {
     late SessionService sessionService;
     late CloudSyncService cloudSync;
     late OtpService otpService;
+    late EmailOtpService emailOtpService;
     late AuthRepository authRepo;
     late DatabaseHelper db;
 
@@ -27,17 +34,21 @@ void main() {
       cloudSync = CloudSyncService();
       otpService = OtpService();
       otpService.clearSessionsForTesting();
+      emailOtpService = EmailOtpService();
+      emailOtpService.clearSessionsForTesting();
       authRepo = AuthRepository(
         sessionService: sessionService,
         cloudSync: cloudSync,
         otpService: otpService,
+        emailOtpService: emailOtpService,
       );
       db = DatabaseHelper();
       await db.init();
       await db.clearAllBusinessData();
     });
 
-    test('Mobile validation: Send OTP validates 10-digit mobile number format', () async {
+    test('Mobile validation: Send OTP validates 10-digit mobile number format',
+        () async {
       expect(
         () => authRepo.sendOtp('123', isNewAccount: true),
         throwsA(isA<ValidationException>()),
@@ -46,10 +57,13 @@ void main() {
         () => authRepo.sendOtp('abcdefghij', isNewAccount: true),
         throwsA(isA<ValidationException>()),
       );
-      await expectLater(authRepo.sendOtp('9876543210', isNewAccount: true), completes);
+      await expectLater(
+          authRepo.sendOtp('9876543210', isNewAccount: true), completes);
     });
 
-    test('CASE 1: New/unregistered phone number -> Login -> Account not found -> No OTP sent', () async {
+    test(
+        'CASE 1: New/unregistered phone number -> Login -> Account not found -> No OTP sent',
+        () async {
       const unregisteredMobile = '9111222333';
 
       // 1. Check account exists must return false
@@ -60,7 +74,8 @@ void main() {
       expect(
         () => authRepo.sendOtp(unregisteredMobile, isNewAccount: false),
         throwsA(predicate((e) =>
-            e is AuthException && e.message == 'Account not found. Please create an account first.')),
+            e is AuthException &&
+            e.message == 'Account not found. Please create an account first.')),
       );
 
       // 3. Must remain logged out and no OTP dispatched
@@ -68,7 +83,9 @@ void main() {
       expect(authRepo.currentUser, null);
     });
 
-    test('CASE 2: Registered phone number -> Login -> OTP sent -> Correct OTP -> Dashboard', () async {
+    test(
+        'CASE 2: Registered phone number -> Login -> OTP sent -> Correct OTP -> Dashboard',
+        () async {
       const mobile = '9876543210';
 
       // 1. Register the account first
@@ -98,7 +115,8 @@ void main() {
       expect(loginVerId.isNotEmpty, true);
 
       // 4. Dynamic OTP is generated
-      final dynamicOtp = authRepo.otpService.getGeneratedOtpForTesting(loginVerId);
+      final dynamicOtp =
+          authRepo.otpService.getGeneratedOtpForTesting(loginVerId);
       expect(dynamicOtp != null && dynamicOtp.length == 6, true);
 
       // 5. Verifying with correct OTP establishes session
@@ -114,7 +132,9 @@ void main() {
       expect(session.businessName, 'Verma Supermarket');
     });
 
-    test('CASE 3: Create Account -> Account created -> OTP sent -> Correct OTP -> Dashboard', () async {
+    test(
+        'CASE 3: Create Account -> Account created -> OTP sent -> Correct OTP -> Dashboard',
+        () async {
       const mobile = '9988776655';
 
       // 1. Account does not exist yet
@@ -157,11 +177,13 @@ void main() {
       expect(
         () => authRepo.sendOtp(mobile, isNewAccount: true),
         throwsA(predicate((e) =>
-            e is AuthException && e.message.contains('An account already exists for this number'))),
+            e is AuthException &&
+            e.message.contains('An account already exists for this number'))),
       );
     });
 
-    test('CASE 4: Wrong OTP -> Show invalid OTP error -> Do not login', () async {
+    test('CASE 4: Wrong OTP -> Show invalid OTP error -> Do not login',
+        () async {
       const mobile = '9555444333';
 
       final verId = await authRepo.sendOtp(mobile, isNewAccount: true);
@@ -177,14 +199,16 @@ void main() {
           isNewAccount: true,
         ),
         throwsA(predicate((e) =>
-            e is AuthException && e.message == 'Invalid OTP. Please check the code and try again.')),
+            e is AuthException &&
+            e.message == 'Invalid OTP. Please check the code and try again.')),
       );
 
       // User remains logged out
       expect(authRepo.isLoggedIn, false);
     });
 
-    test('CASE 5: Expired OTP -> Show expired OTP error -> Allow resend', () async {
+    test('CASE 5: Expired OTP -> Show expired OTP error -> Allow resend',
+        () async {
       const mobile = '9444333222';
 
       final verId = await authRepo.sendOtp(mobile, isNewAccount: true);
@@ -200,13 +224,16 @@ void main() {
           isNewAccount: true,
         ),
         throwsA(predicate((e) =>
-            e is AuthException && e.message == 'OTP expired. Please request a new OTP.')),
+            e is AuthException &&
+            e.message == 'OTP expired. Please request a new OTP.')),
       );
 
       expect(authRepo.isLoggedIn, false);
     });
 
-    test('CASE 6: Resend OTP -> Cooldown works -> New OTP is generated and sent', () async {
+    test(
+        'CASE 6: Resend OTP -> Cooldown works -> New OTP is generated and sent',
+        () async {
       const mobile = '9333222111';
 
       // 1. Initial send
@@ -217,12 +244,14 @@ void main() {
       await expectLater(
         authRepo.sendOtp(mobile, isNewAccount: true),
         throwsA(predicate((e) =>
-            e is AuthException && e.message == 'Too many attempts. Please wait and try again.')),
+            e is AuthException &&
+            e.message == 'Too many attempts. Please wait and try again.')),
       );
 
       // 3. Clear cooldown and trigger Resend (with forceResend)
       otpService.clearSessionsForTesting();
-      final verId2 = await authRepo.sendOtp(mobile, isNewAccount: true, forceResend: true);
+      final verId2 =
+          await authRepo.sendOtp(mobile, isNewAccount: true, forceResend: true);
       final otp2 = authRepo.otpService.getGeneratedOtpForTesting(verId2)!;
 
       expect(verId2.isNotEmpty, true);
@@ -251,7 +280,9 @@ void main() {
       expect(session.mobile, mobile);
     });
 
-    test('OTP Security: Static/Fake OTPs (e.g. 123456, 999999) are rejected if not matching dynamic code', () async {
+    test(
+        'OTP Security: Static/Fake OTPs (e.g. 123456, 999999) are rejected if not matching dynamic code',
+        () async {
       const mobile = '9222111000';
 
       final verId = await authRepo.sendOtp(mobile, isNewAccount: true);
@@ -266,7 +297,9 @@ void main() {
             isNewAccount: true,
           ),
           throwsA(predicate((e) =>
-              e is AuthException && e.message == 'Invalid OTP. Please check the code and try again.')),
+              e is AuthException &&
+              e.message ==
+                  'Invalid OTP. Please check the code and try again.')),
         );
       }
 
@@ -280,7 +313,9 @@ void main() {
       expect(authRepo.isLoggedIn, true);
     });
 
-    test('Production Diagnostics & Safe Masking: Mobile numbers and Verification IDs are safely masked for logs', () {
+    test(
+        'Production Diagnostics & Safe Masking: Mobile numbers and Verification IDs are safely masked for logs',
+        () {
       expect(OtpService.maskMobile('9876543210'), '+91 ******3210');
       expect(OtpService.maskMobile('+919876543210'), '+91 ******3210');
       expect(OtpService.maskMobile('123'), '***');
@@ -288,7 +323,9 @@ void main() {
       expect(OtpService.maskVerId('short'), 'short');
     });
 
-    test('Firebase Error Mapping: mapAuthError maps critical production error codes', () {
+    test(
+        'Firebase Error Mapping: mapAuthError maps critical production error codes',
+        () {
       expect(
         otpService.mapAuthError('auth/unauthorized-domain'),
         'Deployment domain is not authorized for SMS verification. Please contact support.',
@@ -315,7 +352,9 @@ void main() {
       );
     });
 
-    test('User Data Isolation: User A cannot see User B stores, products, or sales', () async {
+    test(
+        'User Data Isolation: User A cannot see User B stores, products, or sales',
+        () async {
       // Create User A
       const mobileA = '9000000001';
       final verIdA = await authRepo.sendOtp(mobileA, isNewAccount: true);
@@ -393,7 +432,9 @@ void main() {
       expect(userAProducts.first.name, 'Alpha Gadget');
     });
 
-    test('Reinstall Persistence Flow: Existing user restores stores, products and sales upon login', () async {
+    test(
+        'Reinstall Persistence Flow: Existing user restores stores, products and sales upon login',
+        () async {
       const mobile = '9888877776';
 
       // 1. Create account & store setup
@@ -466,7 +507,8 @@ void main() {
       // 6. User logs in with SAME phone number
       expect(await authRepo.checkAccountExists(mobile), true);
       final loginVerId = await authRepo.sendOtp(mobile, isNewAccount: false);
-      final loginOtp = authRepo.otpService.getGeneratedOtpForTesting(loginVerId)!;
+      final loginOtp =
+          authRepo.otpService.getGeneratedOtpForTesting(loginVerId)!;
 
       await authRepo.verifyOtpAndLogin(
         mobile: mobile,
@@ -484,6 +526,427 @@ void main() {
       expect(restoredSales.length, 1);
       expect(restoredSales.first.customerName, 'Customer Sunita');
       expect(restoredSales.first.grandTotal, 480.0);
+    });
+  });
+
+  group('Email OTP Registration & Login Flow Tests', () {
+    late SessionService sessionService;
+    late CloudSyncService cloudSync;
+    late OtpService otpService;
+    late EmailOtpService emailOtpService;
+    late AuthRepository authRepo;
+    late DatabaseHelper db;
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      sessionService = SessionService();
+      await sessionService.logout();
+      await sessionService.init();
+      cloudSync = CloudSyncService();
+      otpService = OtpService();
+      otpService.clearSessionsForTesting();
+      emailOtpService = EmailOtpService();
+      emailOtpService.clearSessionsForTesting();
+      authRepo = AuthRepository(
+        sessionService: sessionService,
+        cloudSync: cloudSync,
+        otpService: otpService,
+        emailOtpService: emailOtpService,
+      );
+      db = DatabaseHelper();
+      await db.init();
+      await db.clearAllBusinessData();
+    });
+
+    test('Email validation rejects invalid email addresses', () async {
+      expect(
+        () => authRepo.sendOtp('invalid-email',
+            authMethod: AuthMethod.email, isNewAccount: true),
+        throwsA(isA<ValidationException>()),
+      );
+      await expectLater(
+        authRepo.sendOtp('owner@store.com',
+            authMethod: AuthMethod.email, isNewAccount: true),
+        completes,
+      );
+    });
+
+    test(
+        'Email Login: unregistered email shows Account not found and sends no OTP',
+        () async {
+      const email = 'unregistered@scanzo.in';
+      expect(
+        await authRepo.checkAccountExists(email, authMethod: AuthMethod.email),
+        false,
+      );
+      expect(
+        () => authRepo.sendOtp(email,
+            authMethod: AuthMethod.email, isNewAccount: false),
+        throwsA(predicate((e) =>
+            e is AuthException &&
+            e.message == 'Account not found. Please create an account first.')),
+      );
+      expect(authRepo.isLoggedIn, false);
+    });
+
+    test(
+        'Email Create Account: account is NOT created before Email OTP verification and duplicates are blocked',
+        () async {
+      const email = 'Ananya@Boutique.com';
+
+      // 1. Pre-register and send Email OTP
+      await authRepo.preRegisterAccount(
+        mobile: '',
+        ownerName: 'Ananya Nair',
+        businessName: 'Ananya Crafts',
+        email: email,
+        authMethod: AuthMethod.email,
+      );
+      final verId = await authRepo.sendOtp(
+        email,
+        authMethod: AuthMethod.email,
+        isNewAccount: true,
+      );
+
+      // Account MUST NOT exist prior to OTP verification
+      expect(
+        await authRepo.checkAccountExists(email, authMethod: AuthMethod.email),
+        false,
+      );
+      expect(authRepo.isLoggedIn, false);
+
+      // Wrong OTP must fail and leave account uncreated
+      final realOtp =
+          authRepo.emailOtpService.getGeneratedOtpForTesting(verId)!;
+      final wrongOtp = realOtp == '111111' ? '222222' : '111111';
+      await expectLater(
+        authRepo.verifyOtpAndLogin(
+          mobile: '',
+          email: email,
+          otp: wrongOtp,
+          authMethod: AuthMethod.email,
+          isNewAccount: true,
+          verificationId: verId,
+        ),
+        throwsA(predicate((e) =>
+            e is AuthException &&
+            e.message == 'Invalid OTP. Please check the code and try again.')),
+      );
+      expect(
+        await authRepo.checkAccountExists(email, authMethod: AuthMethod.email),
+        false,
+      );
+
+      // 2. Verify with real Email OTP -> creates account & logs in
+      final createdSession = await authRepo.verifyOtpAndLogin(
+        mobile: '',
+        email: email,
+        otp: realOtp,
+        authMethod: AuthMethod.email,
+        isNewAccount: true,
+        verificationId: verId,
+        ownerName: 'Ananya Nair',
+        businessName: 'Ananya Crafts',
+      );
+      expect(authRepo.isLoggedIn, true);
+      expect(createdSession.authMethod, AuthMethod.email);
+      expect(createdSession.email, 'ananya@boutique.com');
+      expect(
+        await authRepo.checkAccountExists(email, authMethod: AuthMethod.email),
+        true,
+      );
+
+      // 3. Duplicate email registration must be blocked
+      await expectLater(
+        authRepo.preRegisterAccount(
+          mobile: '',
+          ownerName: 'Other User',
+          businessName: 'Other Store',
+          email: 'ananya@boutique.com',
+          authMethod: AuthMethod.email,
+        ),
+        throwsA(predicate((e) =>
+            e is AuthException &&
+            e.message.contains('An account already exists for this email'))),
+      );
+    });
+
+    test(
+        'Email Login: existing verified email logs into same UID without creating duplicate account',
+        () async {
+      const email = 'meera@grocer.in';
+
+      // Create account
+      final regVerId = await authRepo.sendOtp(
+        email,
+        authMethod: AuthMethod.email,
+        isNewAccount: true,
+      );
+      final regOtp =
+          authRepo.emailOtpService.getGeneratedOtpForTesting(regVerId)!;
+      final regSession = await authRepo.verifyOtpAndLogin(
+        mobile: '',
+        email: email,
+        otp: regOtp,
+        authMethod: AuthMethod.email,
+        isNewAccount: true,
+        verificationId: regVerId,
+        ownerName: 'Meera Patel',
+        businessName: 'Meera Fresh Mart',
+      );
+      await authRepo.logout();
+
+      // Login with same email
+      expect(
+        await authRepo.checkAccountExists(email, authMethod: AuthMethod.email),
+        true,
+      );
+      final loginVerId = await authRepo.sendOtp(
+        email,
+        authMethod: AuthMethod.email,
+        isNewAccount: false,
+      );
+      final loginOtp =
+          authRepo.emailOtpService.getGeneratedOtpForTesting(loginVerId)!;
+      final loginSession = await authRepo.verifyOtpAndLogin(
+        mobile: '',
+        email: email,
+        otp: loginOtp,
+        authMethod: AuthMethod.email,
+        isNewAccount: false,
+        verificationId: loginVerId,
+      );
+
+      expect(authRepo.isLoggedIn, true);
+      expect(loginSession.id, regSession.id);
+      expect(loginSession.ownerName, 'Meera Patel');
+      expect(loginSession.businessName, 'Meera Fresh Mart');
+      expect(loginSession.authMethod, AuthMethod.email);
+    });
+
+    test(
+        'Method Isolation & Security: SMS OTP and Email OTP are separate, unverified optional email cannot login, and expired Email OTP fails',
+        () async {
+      // 1. Mobile account with optional unverified email
+      const mobile = '9777666555';
+      const optionalEmail = 'unverified@example.com';
+      final smsVerId = await authRepo.sendOtp(mobile, isNewAccount: true);
+      final smsOtp = authRepo.otpService.getGeneratedOtpForTesting(smsVerId)!;
+      await authRepo.verifyOtpAndLogin(
+        mobile: mobile,
+        email: optionalEmail,
+        otp: smsOtp,
+        isNewAccount: true,
+        verificationId: smsVerId,
+      );
+      await authRepo.logout();
+
+      // Unverified email from mobile signup is NOT registered as a verified email login
+      expect(
+        await authRepo.checkAccountExists(optionalEmail,
+            authMethod: AuthMethod.email),
+        false,
+      );
+      await expectLater(
+        authRepo.sendOtp(optionalEmail,
+            authMethod: AuthMethod.email, isNewAccount: false),
+        throwsA(predicate((e) =>
+            e is AuthException &&
+            e.message == 'Account not found. Please create an account first.')),
+      );
+
+      // 2. Expired Email OTP fails and resend enforces cooldown
+      const email = 'vikram@retail.in';
+      final emailVerId = await authRepo.sendOtp(
+        email,
+        authMethod: AuthMethod.email,
+        isNewAccount: true,
+      );
+      final emailOtp =
+          authRepo.emailOtpService.getGeneratedOtpForTesting(emailVerId)!;
+
+      // Cross-channel rejection: Email OTP cannot verify SMS login and SMS OTP cannot verify Email login
+      await expectLater(
+        authRepo.verifyOtpAndLogin(
+          mobile: '9666555444',
+          otp: emailOtp,
+          authMethod: AuthMethod.mobile,
+          isNewAccount: true,
+          verificationId: emailVerId,
+        ),
+        throwsA(isA<AuthException>()),
+      );
+
+      // Cooldown prevents immediate resend
+      await expectLater(
+        authRepo.sendOtp(email,
+            authMethod: AuthMethod.email, isNewAccount: true),
+        throwsA(predicate((e) =>
+            e is AuthException &&
+            e.message == 'Too many attempts. Please wait and try again.')),
+      );
+
+      // Expired Email OTP throws OTP expired
+      authRepo.emailOtpService.expireSessionForTesting(emailVerId);
+      await expectLater(
+        authRepo.verifyOtpAndLogin(
+          mobile: '',
+          email: email,
+          otp: emailOtp,
+          authMethod: AuthMethod.email,
+          isNewAccount: true,
+          verificationId: emailVerId,
+        ),
+        throwsA(predicate((e) =>
+            e is AuthException &&
+            e.message == 'OTP expired. Please request a new OTP.')),
+      );
+    });
+
+    test(
+        'Server-side Email OTP HTTP Gateway: calls /api/send-email-otp and /api/verify-email-otp without client secrets or client OTP',
+        () async {
+      final capturedRequests = <Map<String, dynamic>>[];
+
+      final mockClient = MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        capturedRequests.add({
+          'path': request.url.path,
+          'body': body,
+          'headers': request.headers,
+        });
+
+        if (request.url.path.endsWith('/api/send-email-otp')) {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'verificationId': 'signed_payload.hmac_sig',
+              'expiresInSeconds': 300,
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+
+        if (request.url.path.endsWith('/api/verify-email-otp')) {
+          if (body['otp'] == '000000') {
+            return http.Response(
+              jsonEncode({
+                'verified': false,
+                'error': 'Invalid OTP. Please check the code and try again.',
+              }),
+              401,
+            );
+          }
+          if (body['otp'] == '999999') {
+            return http.Response(
+              jsonEncode({
+                'verified': false,
+                'error': 'OTP expired. Please request a new OTP.',
+              }),
+              410,
+            );
+          }
+          if (body['otp'] == '888888') {
+            return http.Response(
+              jsonEncode({
+                'verified': false,
+                'error': 'Too many attempts. Please wait and try again.',
+              }),
+              429,
+            );
+          }
+          return http.Response(
+            jsonEncode({'verified': true, 'email': body['email']}),
+            200,
+          );
+        }
+
+        return http.Response('Not Found', 404);
+      });
+
+      final gatewayService = EmailOtpService(httpClient: mockClient);
+      final gatewayRepo = AuthRepository(
+        sessionService: sessionService,
+        cloudSync: cloudSync,
+        otpService: otpService,
+        emailOtpService: gatewayService,
+      );
+
+      // 1. Send Email OTP via /api/send-email-otp (client never sends OTP or API keys)
+      final verId = await gatewayRepo.sendOtp(
+        'Owner@Scanzo.in',
+        authMethod: AuthMethod.email,
+        isNewAccount: true,
+      );
+      expect(verId, 'signed_payload.hmac_sig');
+      expect(capturedRequests.first['path'], '/api/send-email-otp');
+      expect(
+        (capturedRequests.first['body'] as Map<String, dynamic>)
+            .containsKey('otp'),
+        false,
+      );
+      expect(
+        (capturedRequests.first['headers'] as Map<String, String>)
+            .containsKey('Authorization'),
+        false,
+      );
+
+      // 2. Server-side error mapping (401 invalid, 410 expired, 429 rate-limited)
+      await expectLater(
+        gatewayRepo.verifyOtpAndLogin(
+          mobile: '',
+          email: 'owner@scanzo.in',
+          otp: '000000',
+          authMethod: AuthMethod.email,
+          isNewAccount: true,
+          verificationId: verId,
+        ),
+        throwsA(predicate((e) =>
+            e is AuthException &&
+            e.message == 'Invalid OTP. Please check the code and try again.')),
+      );
+      await expectLater(
+        gatewayRepo.verifyOtpAndLogin(
+          mobile: '',
+          email: 'owner@scanzo.in',
+          otp: '999999',
+          authMethod: AuthMethod.email,
+          isNewAccount: true,
+          verificationId: verId,
+        ),
+        throwsA(predicate((e) =>
+            e is AuthException &&
+            e.message == 'OTP expired. Please request a new OTP.')),
+      );
+      await expectLater(
+        gatewayRepo.verifyOtpAndLogin(
+          mobile: '',
+          email: 'owner@scanzo.in',
+          otp: '888888',
+          authMethod: AuthMethod.email,
+          isNewAccount: true,
+          verificationId: verId,
+        ),
+        throwsA(predicate((e) =>
+            e is AuthException &&
+            e.message == 'Too many attempts. Please wait and try again.')),
+      );
+
+      // 3. Successful server verification creates account & logs in
+      final session = await gatewayRepo.verifyOtpAndLogin(
+        mobile: '',
+        email: 'owner@scanzo.in',
+        otp: '482910',
+        authMethod: AuthMethod.email,
+        isNewAccount: true,
+        verificationId: verId,
+        ownerName: 'Gateway Owner',
+        businessName: 'Gateway Mart',
+      );
+      expect(session.email, 'owner@scanzo.in');
+      expect(session.authMethod, AuthMethod.email);
+      expect(gatewayRepo.isLoggedIn, true);
     });
   });
 }

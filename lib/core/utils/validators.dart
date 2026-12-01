@@ -17,15 +17,29 @@ class Validators {
     return null;
   }
 
+  static String? validateMobileOptional(String? value) {
+    if (value == null || value.trim().isEmpty) {
+      return null; // Mobile optional when authenticating with email
+    }
+    return validateMobile(value);
+  }
+
   static String? validateEmail(String? value) {
     if (value == null || value.trim().isEmpty) {
       return null; // Email optional
     }
-    final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
+    final emailRegex = RegExp(r'^[\w\.\+\-]+@([\w\-]+\.)+[\w\-]{2,}$');
     if (!emailRegex.hasMatch(value.trim())) {
       return 'Enter a valid email address';
     }
     return null;
+  }
+
+  static String? validateEmailRequired(String? value) {
+    if (value == null || value.trim().isEmpty) {
+      return 'Email address is required';
+    }
+    return validateEmail(value);
   }
 
   static String? validatePrice(String? value, String fieldName) {

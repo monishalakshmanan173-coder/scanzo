@@ -68,7 +68,8 @@ class OtpService {
   static bool isTestMode = false;
 
   /// Returns true if currently running in an automated test environment
-  bool get isInTestEnvironment => isTestMode || (kDebugMode && !kIsWeb && Firebase.apps.isEmpty);
+  bool get isInTestEnvironment =>
+      isTestMode || (kDebugMode && !kIsWeb && Firebase.apps.isEmpty);
 
   /// Check whether real (non-placeholder) Firebase credentials are configured
   bool get isFirebaseConfigured {
@@ -83,7 +84,8 @@ class OtpService {
   /// Check whether external SMS provider credentials are provided
   bool get isExternalSmsConfigured {
     const smsApiKey = String.fromEnvironment('SMS_API_KEY', defaultValue: '');
-    const smsGatewayUrl = String.fromEnvironment('SMS_GATEWAY_URL', defaultValue: '');
+    const smsGatewayUrl =
+        String.fromEnvironment('SMS_GATEWAY_URL', defaultValue: '');
     return smsApiKey.isNotEmpty || smsGatewayUrl.isNotEmpty;
   }
 
@@ -138,7 +140,8 @@ class OtpService {
     // 1. Enforce 30-second cooldown rate limit for repeated requests to this number
     final existingSession = _findLatestSessionForMobile(clean);
     if (existingSession != null && !existingSession.isUsed && !forceResend) {
-      final elapsedSeconds = DateTime.now().difference(existingSession.lastSentAt).inSeconds;
+      final elapsedSeconds =
+          DateTime.now().difference(existingSession.lastSentAt).inSeconds;
       if (elapsedSeconds < 30) {
         throw AuthException('Too many attempts. Please wait and try again.');
       }
@@ -156,11 +159,11 @@ class OtpService {
       }
     }
 
-    // 2. Generate OTP: preserve test number 9876543210 with 123456, or dynamic cryptographic 6-digit OTP
-    final bool isTestNumber = clean == '9876543210';
+    // 2. Generate dynamic cryptographic 6-digit OTP (never hardcoded)
     final random = Random.secure();
-    final dynamicOtp = isTestNumber ? '123456' : (100000 + random.nextInt(900000)).toString();
-    final verificationId = 'scz_ver_${DateTime.now().millisecondsSinceEpoch}_${IdGenerator.generateId()}';
+    final dynamicOtp = (100000 + random.nextInt(900000)).toString();
+    final verificationId =
+        'scz_ver_${DateTime.now().millisecondsSinceEpoch}_${IdGenerator.generateId()}';
 
     // 3. Store active verification session (5 minutes expiry)
     final now = DateTime.now();
@@ -174,7 +177,8 @@ class OtpService {
     );
 
     // Invalidate previous in-flight sessions for this number
-    if (existingSession != null && existingSession.verificationId != verificationId) {
+    if (existingSession != null &&
+        existingSession.verificationId != verificationId) {
       existingSession.isUsed = true;
     }
 
@@ -186,52 +190,59 @@ class OtpService {
     if (authInstance != null) {
       try {
         if (kIsWeb) {
-          debugPrint('[OTP Provider] Dispatching via Firebase Web Phone Auth to ${maskMobile(clean)}...');
-          final confirmationResult = await authInstance.signInWithPhoneNumber(formattedNumber);
+          debugPrint(
+              '[OTP Provider] Dispatching via Firebase Web Phone Auth to ${maskMobile(clean)}...');
+          final confirmationResult =
+              await authInstance.signInWithPhoneNumber(formattedNumber);
           _webConfirmationResult = confirmationResult;
           final fbVerId = confirmationResult.verificationId;
-          debugPrint('[OTP Provider] Firebase Web Phone Auth: dispatch confirmed. Verification ID: ${maskVerId(fbVerId)}');
+          debugPrint(
+              '[OTP Provider] Firebase Web Phone Auth: dispatch confirmed. Verification ID: ${maskVerId(fbVerId)}');
           onCodeSent?.call(fbVerId);
           return fbVerId;
         } else {
           final completer = Completer<String>();
-          debugPrint('[OTP Provider] Dispatching via Firebase Mobile Phone Auth to ${maskMobile(clean)}...');
+          debugPrint(
+              '[OTP Provider] Dispatching via Firebase Mobile Phone Auth to ${maskMobile(clean)}...');
           await authInstance.verifyPhoneNumber(
             phoneNumber: formattedNumber,
             timeout: const Duration(seconds: 60),
             verificationCompleted: (_) {
-              debugPrint('[OTP Provider] Firebase auto-verification completed.');
+              debugPrint(
+                  '[OTP Provider] Firebase auto-verification completed.');
             },
             verificationFailed: (FirebaseAuthException e) {
-              debugPrint('[OTP Provider] Firebase Mobile Phone Auth failed: code=${e.code}');
+              debugPrint(
+                  '[OTP Provider] Firebase Mobile Phone Auth failed: code=${e.code}');
               final mapped = mapAuthError(e);
               onError?.call(mapped);
-              if (!completer.isCompleted) completer.completeError(AuthException(mapped));
+              if (!completer.isCompleted) {
+                completer.completeError(AuthException(mapped));
+              }
             },
             codeSent: (String vid, int? token) {
-              debugPrint('[OTP Provider] Firebase Mobile Phone Auth: code sent. Verification ID: ${maskVerId(vid)}');
+              debugPrint(
+                  '[OTP Provider] Firebase Mobile Phone Auth: code sent. Verification ID: ${maskVerId(vid)}');
               onCodeSent?.call(vid);
               if (!completer.isCompleted) completer.complete(vid);
             },
             codeAutoRetrievalTimeout: (String vid) {
-              debugPrint('[OTP Provider] Firebase code auto retrieval timeout.');
+              debugPrint(
+                  '[OTP Provider] Firebase code auto retrieval timeout.');
               if (!completer.isCompleted) completer.complete(vid);
             },
           );
           return await completer.future.timeout(
             const Duration(seconds: 45),
             onTimeout: () {
-              debugPrint('[OTP Provider] Firebase Phone Auth timed out waiting for codeSent.');
+              debugPrint(
+                  '[OTP Provider] Firebase Phone Auth timed out waiting for codeSent.');
               throw AuthException('OTP dispatch timed out. Please try again.');
             },
           );
         }
       } catch (e) {
-        if (isTestNumber) {
-          debugPrint('[OTP Provider] Firebase notice for test number ($clean): $e. Using local test verification code 123456.');
-          onCodeSent?.call(verificationId);
-          return verificationId;
-        }
+        _sessions.remove(verificationId);
         if (e is AuthException) rethrow;
         final mapped = mapAuthError(e);
         onError?.call(mapped);
@@ -239,21 +250,18 @@ class OtpService {
       }
     }
 
-    // Fallback for designated test number when Firebase auth instance is uninitialized
-    if (isTestNumber) {
-      debugPrint('[OTP Provider] Designated test number (+919876543210): test session active with code 123456.');
-      onCodeSent?.call(verificationId);
-      return verificationId;
-    }
-
     // B. Check for external SMS Provider (Fast2SMS / 2Factor / Twilio / Custom API Gateway)
     if (isExternalSmsConfigured) {
-      final smsProvider = const String.fromEnvironment('SMS_PROVIDER', defaultValue: '').toLowerCase();
+      final smsProvider =
+          const String.fromEnvironment('SMS_PROVIDER', defaultValue: '')
+              .toLowerCase();
       const smsApiKey = String.fromEnvironment('SMS_API_KEY', defaultValue: '');
-      const smsGatewayUrl = String.fromEnvironment('SMS_GATEWAY_URL', defaultValue: '');
+      const smsGatewayUrl =
+          String.fromEnvironment('SMS_GATEWAY_URL', defaultValue: '');
 
       try {
-        debugPrint('[OTP Provider] Dispatching via external SMS gateway ($smsProvider) to ${maskMobile(clean)}...');
+        debugPrint(
+            '[OTP Provider] Dispatching via external SMS gateway ($smsProvider) to ${maskMobile(clean)}...');
         await _dispatchExternalSms(
           provider: smsProvider,
           apiKey: smsApiKey,
@@ -265,6 +273,7 @@ class OtpService {
         onCodeSent?.call(verificationId);
         return verificationId;
       } catch (e) {
+        _sessions.remove(verificationId);
         if (e is AuthException) rethrow;
         throw AuthException('Unable to send OTP. Please try again.');
       }
@@ -272,16 +281,22 @@ class OtpService {
 
     // C. Check for Test / Mock Environment (Unit & Widget Tests Only)
     if (isInTestEnvironment) {
-      debugPrint('[OTP Provider] Test environment active: simulated OTP dispatch confirmed.');
+      debugPrint(
+          '[OTP Provider] Test environment active: simulated OTP dispatch confirmed.');
       onCodeSent?.call(verificationId);
       return verificationId;
     }
 
     // D. Production without configured provider -> Strict Failure (Never fake OTP dispatch!)
-    debugPrint('[OTP Provider] CRITICAL: No active SMS provider is configured for production.');
-    debugPrint('[OTP Provider] Firebase credentials are placeholder or missing (check FIREBASE_WEB_API_KEY).');
-    debugPrint('[OTP Provider] External SMS gateway is unconfigured (check SMS_API_KEY / SMS_GATEWAY_URL).');
-    throw AuthException('Unable to send OTP. SMS service is not configured. Please check deployment settings.');
+    _sessions.remove(verificationId);
+    debugPrint(
+        '[OTP Provider] CRITICAL: No active SMS provider is configured for production.');
+    debugPrint(
+        '[OTP Provider] Firebase credentials are placeholder or missing (check FIREBASE_WEB_API_KEY).');
+    debugPrint(
+        '[OTP Provider] External SMS gateway is unconfigured (check SMS_API_KEY / SMS_GATEWAY_URL).');
+    throw AuthException(
+        'Unable to send OTP. SMS service is not configured. Please check deployment settings.');
   }
 
   /// Dispatches SMS via configured external SMS Gateway HTTP Provider
@@ -309,7 +324,8 @@ class OtpService {
           },
         ).timeout(const Duration(seconds: 15));
 
-        debugPrint('[OTP Provider] Fast2SMS response status: ${response.statusCode}');
+        debugPrint(
+            '[OTP Provider] Fast2SMS response status: ${response.statusCode}');
         if (response.statusCode == 429) {
           throw AuthException('Too many attempts. Please wait and try again.');
         }
@@ -318,10 +334,13 @@ class OtpService {
         }
       } else if (provider == '2factor') {
         // 2Factor.in SMS OTP API
-        final uri = Uri.parse('https://2factor.in/API/V1/$apiKey/SMS/+91$mobile/$otp/ScanzoBilling');
-        final response = await _http.get(uri).timeout(const Duration(seconds: 15));
+        final uri = Uri.parse(
+            'https://2factor.in/API/V1/$apiKey/SMS/+91$mobile/$otp/ScanzoBilling');
+        final response =
+            await _http.get(uri).timeout(const Duration(seconds: 15));
 
-        debugPrint('[OTP Provider] 2Factor response status: ${response.statusCode}');
+        debugPrint(
+            '[OTP Provider] 2Factor response status: ${response.statusCode}');
         if (response.statusCode == 429) {
           throw AuthException('Too many attempts. Please wait and try again.');
         }
@@ -329,26 +348,34 @@ class OtpService {
           throw AuthException('Unable to send OTP. Please try again.');
         }
       } else if (provider == 'twilio') {
-        const accountSid = String.fromEnvironment('TWILIO_ACCOUNT_SID', defaultValue: '');
-        const authToken = String.fromEnvironment('TWILIO_AUTH_TOKEN', defaultValue: '');
-        const fromNumber = String.fromEnvironment('TWILIO_FROM_NUMBER', defaultValue: '');
+        const accountSid =
+            String.fromEnvironment('TWILIO_ACCOUNT_SID', defaultValue: '');
+        const authToken =
+            String.fromEnvironment('TWILIO_AUTH_TOKEN', defaultValue: '');
+        const fromNumber =
+            String.fromEnvironment('TWILIO_FROM_NUMBER', defaultValue: '');
 
         if (accountSid.isNotEmpty && authToken.isNotEmpty) {
-          final uri = Uri.parse('https://api.twilio.com/2010-04-01/Accounts/$accountSid/Messages.json');
-          final basicAuth = 'Basic ${base64Encode(utf8.encode('$accountSid:$authToken'))}';
+          final uri = Uri.parse(
+              'https://api.twilio.com/2010-04-01/Accounts/$accountSid/Messages.json');
+          final basicAuth =
+              'Basic ${base64Encode(utf8.encode('$accountSid:$authToken'))}';
           final response = await _http.post(
             uri,
             headers: {'Authorization': basicAuth},
             body: {
               'To': '+91$mobile',
               'From': fromNumber,
-              'Body': 'Your SCANZO verification code is: $otp. Valid for 5 minutes.',
+              'Body':
+                  'Your SCANZO verification code is: $otp. Valid for 5 minutes.',
             },
           ).timeout(const Duration(seconds: 15));
 
-          debugPrint('[OTP Provider] Twilio response status: ${response.statusCode}');
+          debugPrint(
+              '[OTP Provider] Twilio response status: ${response.statusCode}');
           if (response.statusCode == 429) {
-            throw AuthException('Too many attempts. Please wait and try again.');
+            throw AuthException(
+                'Too many attempts. Please wait and try again.');
           }
           if (response.statusCode != 200 && response.statusCode != 201) {
             throw AuthException('Unable to send OTP. Please try again.');
@@ -366,9 +393,12 @@ class OtpService {
           'otp': otp,
           'app': 'SCANZO',
         });
-        final response = await _http.post(uri, headers: headers, body: body).timeout(const Duration(seconds: 15));
+        final response = await _http
+            .post(uri, headers: headers, body: body)
+            .timeout(const Duration(seconds: 15));
 
-        debugPrint('[OTP Provider] Custom gateway response status: ${response.statusCode}');
+        debugPrint(
+            '[OTP Provider] Custom gateway response status: ${response.statusCode}');
         if (response.statusCode == 429) {
           throw AuthException('Too many attempts. Please wait and try again.');
         }
@@ -400,28 +430,22 @@ class OtpService {
     // 1. If Firebase Web Phone Auth confirmation result is active
     if (_webConfirmationResult != null) {
       try {
-        debugPrint('[OTP Provider] Verifying code with Firebase Web confirmation result...');
+        debugPrint(
+            '[OTP Provider] Verifying code with Firebase Web confirmation result...');
         final cred = await _webConfirmationResult!.confirm(cleanOtp);
         if (cred.user != null) {
-          debugPrint('[OTP Provider] Firebase Web Phone Auth verification succeeded.');
+          debugPrint(
+              '[OTP Provider] Firebase Web Phone Auth verification succeeded.');
           _webConfirmationResult = null;
           return true;
         }
       } on FirebaseAuthException catch (e) {
         debugPrint('[OTP Provider] Firebase Web verify error: code=${e.code}');
-        if (cleanMobile == '9876543210' && cleanOtp == '123456') {
-          debugPrint('[OTP Provider] Firebase Web test number fallback accepted for 9876543210 with 123456.');
-          _webConfirmationResult = null;
-          return true;
-        }
         throw AuthException(mapAuthError(e));
       } catch (e) {
         debugPrint('[OTP Provider] Firebase Web verify unexpected error: $e');
-        if (cleanMobile == '9876543210' && cleanOtp == '123456') {
-          _webConfirmationResult = null;
-          return true;
-        }
-        throw AuthException('Invalid OTP. Please check the code and try again.');
+        throw AuthException(
+            'Invalid OTP. Please check the code and try again.');
       }
     }
 
@@ -432,22 +456,27 @@ class OtpService {
         authInstance != null &&
         !kIsWeb) {
       try {
-        debugPrint('[OTP Provider] Verifying code with Firebase Mobile PhoneAuthCredential...');
+        debugPrint(
+            '[OTP Provider] Verifying code with Firebase Mobile PhoneAuthCredential...');
         final credential = PhoneAuthProvider.credential(
           verificationId: verificationId,
           smsCode: cleanOtp,
         );
         final userCred = await authInstance.signInWithCredential(credential);
         if (userCred.user != null) {
-          debugPrint('[OTP Provider] Firebase Mobile Phone Auth verification succeeded.');
+          debugPrint(
+              '[OTP Provider] Firebase Mobile Phone Auth verification succeeded.');
           return true;
         }
       } on FirebaseAuthException catch (e) {
-        debugPrint('[OTP Provider] Firebase Mobile verify error: code=${e.code}');
+        debugPrint(
+            '[OTP Provider] Firebase Mobile verify error: code=${e.code}');
         throw AuthException(mapAuthError(e));
       } catch (e) {
-        debugPrint('[OTP Provider] Firebase Mobile verify unexpected error: $e');
-        throw AuthException('Invalid OTP. Please check the code and try again.');
+        debugPrint(
+            '[OTP Provider] Firebase Mobile verify unexpected error: $e');
+        throw AuthException(
+            'Invalid OTP. Please check the code and try again.');
       }
     }
 
@@ -460,9 +489,6 @@ class OtpService {
     }
 
     if (session == null || session.isUsed) {
-      if (cleanMobile == '9876543210' && cleanOtp == '123456') {
-        return true;
-      }
       throw AuthException('OTP expired. Please request a new OTP.');
     }
 
@@ -509,7 +535,8 @@ class OtpService {
       code = error.code.toLowerCase().trim();
     } else {
       final str = error.toString().toLowerCase();
-      final match = RegExp(r'(?:firebase_auth\/|auth\/)([a-z0-9\-]+)').firstMatch(str);
+      final match =
+          RegExp(r'(?:firebase_auth\/|auth\/)([a-z0-9\-]+)').firstMatch(str);
       if (match != null) {
         code = match.group(1)!;
       }
@@ -520,7 +547,8 @@ class OtpService {
         debugPrint('[OTP Provider] Diagnostics: Invalid phone number format.');
         return 'Please enter a valid 10-digit mobile number.';
       case 'too-many-requests':
-        debugPrint('[OTP Provider] Diagnostics: Throttled by provider due to too many requests.');
+        debugPrint(
+            '[OTP Provider] Diagnostics: Throttled by provider due to too many requests.');
         return 'Too many attempts. Please wait and try again.';
       case 'invalid-verification-code':
         debugPrint('[OTP Provider] Diagnostics: Verification code mismatch.');
@@ -532,25 +560,31 @@ class OtpService {
         debugPrint('[OTP Provider] Diagnostics: Network connectivity failure.');
         return 'Network error. Please check your internet connection and try again.';
       case 'unauthorized-domain':
-        debugPrint('[OTP Provider] Diagnostics: Hosting domain unauthorized in Firebase Console > Authentication > Settings > Authorized Domains.');
+        debugPrint(
+            '[OTP Provider] Diagnostics: Hosting domain unauthorized in Firebase Console > Authentication > Settings > Authorized Domains.');
         return 'Deployment domain is not authorized for SMS verification. Please contact support.';
       case 'quota-exceeded':
       case 'billing-not-enabled':
-        debugPrint('[OTP Provider] Diagnostics: SMS daily quota exceeded or billing not enabled in Firebase.');
+        debugPrint(
+            '[OTP Provider] Diagnostics: SMS daily quota exceeded or billing not enabled in Firebase.');
         return 'SMS quota reached for today. Please try again later or contact support.';
       case 'operation-not-allowed':
-        debugPrint('[OTP Provider] Diagnostics: Phone sign-in is disabled in Firebase Console.');
+        debugPrint(
+            '[OTP Provider] Diagnostics: Phone sign-in is disabled in Firebase Console.');
         return 'Phone sign-in is disabled. Please contact support.';
       case 'captcha-check-failed':
-        debugPrint('[OTP Provider] Diagnostics: reCAPTCHA verification failed or cancelled by user.');
+        debugPrint(
+            '[OTP Provider] Diagnostics: reCAPTCHA verification failed or cancelled by user.');
         return 'Verification check failed. Please refresh and try again.';
       case 'invalid-app-credential':
       case 'missing-app-credential':
-        debugPrint('[OTP Provider] Diagnostics: App credential / reCAPTCHA token missing or expired.');
+        debugPrint(
+            '[OTP Provider] Diagnostics: App credential / reCAPTCHA token missing or expired.');
         return 'Verification check failed. Please refresh and try again.';
       case 'invalid-api-key':
       case 'api-key-not-valid':
-        debugPrint('[OTP Provider] Diagnostics: Firebase Web API key is invalid.');
+        debugPrint(
+            '[OTP Provider] Diagnostics: Firebase Web API key is invalid.');
         return 'Authentication configuration error. Please contact support.';
       default:
         debugPrint('[OTP Provider] Diagnostics: Provider error code: $code');
