@@ -1,0 +1,1 @@
+ D:\\scanzo\\build\\web\\favicon.png D:\\scanzo\\build\\web\\manifest.json:  D:\\scanzo\\web\\favicon.png D:\\scanzo\\web\\manifest.json
